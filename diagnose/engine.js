@@ -10,6 +10,7 @@
  *         gradeTargets(graph, '一年级'|'七上'|'高一'|'选必二', subject?) -> {ids, volumes, label} | null
  *           默认 subject 为 math，不把英语卷进数学的整册；'english' 只取英语（含九全），'physics' 只取物理（八上、八下、九全），'all' 不限学科
  *         createSession(graph, ids, {mode:'screen', confirm}) -> 筛查会话：范围 = 目标本身，回溯不出范围，默认题量上限 SCREEN_LIMIT
+ *         filterByProgress(graph, ids, '上'|'下'|'全', curGrade) -> {ids, deferred}：上学期时去掉本年级下册点（未学，不判薄弱）
  *         chapterSummary(graph, session) -> 按章汇总（薄弱章节在前）
  *         layout(graph, session, summary) -> 路径图的分层布局
  *         judgeQuestion(question, userText) -> {verdict:'correct'|'wrong'|'manual', reason}
@@ -591,6 +592,9 @@
     // 高中历史按「单元」编排：「必修一 第一单元 单元名 第1课」。
     const unit = /^(必修[一二三]|选必[一二三]) (第\S+单元) (\S+?)(?: (\S+))?$/.exec(s);
     if (unit) return { volume: unit[1], chapterNo: unit[2], chapterName: unit[3], section: unit[4] || '' };
+    // 高中思想政治按「课」编排，有必修四：「必修一 第一课 课名」。
+    const lesson = /^(必修[一二三四]|选必[一二三]) (第\S+课) (\S+?)(?: (\S+))?$/.exec(s);
+    if (lesson) return { volume: lesson[1], chapterNo: lesson[2], chapterName: lesson[3], section: lesson[4] || '' };
     // 高中语文五册：必修上 第一单元 第1课，或 必修上 古诗词诵读 静女。不要套到化学、历史的「必修一」。
     const zhBook = /^(必修[上下]|选必[上中下]) (第[一二三四五六七八]单元|古诗词诵读) (\S+)$/.exec(s);
     if (zhBook) return { volume: zhBook[1], chapterNo: zhBook[2], chapterName: zhBook[3], section: '' };
@@ -616,10 +620,10 @@
     return { volume: '', chapterNo: '', chapterName: s, section: '' };
   }
 
-  /** 学科：显式 subject 优先，否则 cne_ 是英语、cnp_ 是物理、cnc_ 是语文、cns_ 是科学、cnd_ 是道德与法治、cnh_ 是历史、cng_ 是地理、cnb_ 是生物、cnk_ 是化学，其余算数学。 */
+  /** 学科：显式 subject 优先，否则 cne_ 是英语、cnp_ 是物理、cnc_ 是语文、cns_ 是科学、cnd_ 是道德与法治、cnh_ 是历史、cng_ 是地理、cnb_ 是生物、cnk_ 是化学、cnz_ 是思想政治，其余算数学。 */
   function subjectOf(topic) {
     if (!topic) return 'math';
-    if (topic.subject === 'english' || topic.subject === 'math' || topic.subject === 'physics' || topic.subject === 'chinese' || topic.subject === 'science' || topic.subject === 'morality' || topic.subject === 'history' || topic.subject === 'geography' || topic.subject === 'biology' || topic.subject === 'chemistry') return topic.subject;
+    if (topic.subject === 'english' || topic.subject === 'math' || topic.subject === 'physics' || topic.subject === 'chinese' || topic.subject === 'science' || topic.subject === 'morality' || topic.subject === 'history' || topic.subject === 'geography' || topic.subject === 'biology' || topic.subject === 'chemistry' || topic.subject === 'politics') return topic.subject;
     if (String(topic.id || '').indexOf('cne_') === 0) return 'english';
     if (String(topic.id || '').indexOf('cnp_') === 0) return 'physics';
     if (String(topic.id || '').indexOf('cnc_') === 0) return 'chinese';
@@ -629,6 +633,7 @@
     if (String(topic.id || '').indexOf('cng_') === 0) return 'geography';
     if (String(topic.id || '').indexOf('cnb_') === 0) return 'biology';
     if (String(topic.id || '').indexOf('cnk_') === 0) return 'chemistry';
+    if (String(topic.id || '').indexOf('cnz_') === 0) return 'politics';
     return 'math';
   }
 
@@ -661,6 +666,8 @@
       '必修第二册': ['必修二', '必修二（必修第二册）'],
       '必修三': ['必修三', '必修三（必修第三册）'],
       '必修第三册': ['必修三', '必修三（必修第三册）'],
+      '必修四': ['必修四', '必修四（必修第四册）'],
+      '必修第四册': ['必修四', '必修四（必修第四册）'],
       '选必四': ['选必四', '选必四（选择性必修第四册）'],
       '选择性必修第四册': ['选必四', '选必四（选择性必修第四册）'],
       '必修上': ['必修上', '必修上'],
@@ -694,6 +701,44 @@
       return volumes.indexOf(parseChapter(t.chapter).volume) >= 0;
     }).map(function (t) { return t.id; });
     return ids.length ? { ids: ids, volumes: volumes, label: label } : null;
+  }
+
+  /* ------------------------------------------------------------------ 学习进度（#56） */
+
+  /** 学习进度：'上' 上学期 / '下' 下学期 / '全' 已学完全年。 */
+  const PROGRESS_CHOICES = ['上', '下', '全'];
+
+  /** 按月份给默认进度：9–1 月上学期，2–7 月下学期，8 月已学完全年。 */
+  function defaultProgress(date) {
+    const m = (date || new Date()).getMonth() + 1;
+    if (m === 8) return '全';
+    return m >= 9 || m === 1 ? '上' : '下';
+  }
+
+  /** 学期标识（学年起始年 + 进度）。用户手动选的进度只在同一学期内有效，过了学期自动回到按月份的默认值。 */
+  function termKey(date) {
+    const d = date || new Date();
+    const m = d.getMonth() + 1;
+    const start = m >= 9 ? d.getFullYear() : d.getFullYear() - 1;
+    return start + '-' + defaultProgress(d);
+  }
+
+  /**
+   * 按学习进度过滤「被测目标点」候选池。进度为 '上' 时，去掉 curGrade 年级的下册知识点（还没学，不是不会）；
+   * 低年级的下册、semester 为「全」的点、其它年级的点都保留。curGrade 为 null 时，所有下册点都视为未学。
+   * 只用于挑目标；沿先修边回溯不经过这里（先修本来就更早）。
+   * 返回 { ids: 保留的, deferred: 因未学而排除的 }，顺序同入参。
+   */
+  function filterByProgress(graph, ids, progress, curGrade) {
+    if (progress !== '上') return { ids: ids.slice(), deferred: [] };
+    const keep = [];
+    const deferred = [];
+    ids.forEach(function (id) {
+      const t = graph.byId[id];
+      const later = !!t && t.semester === '下' && typeof t.grade === 'number' && (curGrade == null || t.grade === curGrade);
+      (later ? deferred : keep).push(id);
+    });
+    return { ids: keep, deferred: deferred };
   }
 
   /**
@@ -1099,6 +1144,10 @@
     layout: layout,
     parseChapter: parseChapter,
     gradeRank: gradeRank,
+    PROGRESS_CHOICES: PROGRESS_CHOICES,
+    defaultProgress: defaultProgress,
+    termKey: termKey,
+    filterByProgress: filterByProgress,
     resolveTargets: resolveTargets,
     normalizeText: normalizeText,
     judgeAnswer: judgeAnswer

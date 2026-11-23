@@ -27,7 +27,7 @@ const topics = readJson('data/topics.json');
 const deps = readJson('data/dependencies.json');
 const questions = readJson('data/questions.json');
 const byId = new Map(topics.map((t) => [t.id, t]));
-const SUBJECTS = ['math', 'chinese', 'science', 'morality', 'history', 'geography', 'biology', 'chemistry', 'english', 'physics'];
+const SUBJECTS = ['math', 'chinese', 'science', 'morality', 'history', 'geography', 'biology', 'chemistry', 'english', 'physics', 'politics'];
 
 let log;
 try {
@@ -41,7 +41,7 @@ try {
     assert.match(log, new RegExp('知识点页：' + topics.length));
   });
 
-  test('总索引与 10 个学科索引页', () => {
+  test('总索引与 11 个学科索引页', () => {
     assert.ok(fs.existsSync(path.join(OUT, 'kp/index.html')));
     for (const s of SUBJECTS) assert.ok(fs.existsSync(path.join(OUT, 'kp', s + '.html')), s);
     const index = fs.readFileSync(path.join(OUT, 'kp/index.html'), 'utf8');
@@ -105,9 +105,9 @@ try {
   test('sitemap URL 数 = 知识点数 + 索引与主要页面数', () => {
     const xml = fs.readFileSync(path.join(OUT, 'sitemap.xml'), 'utf8');
     const locs = xml.match(/<loc>[^<]+<\/loc>/g) || [];
-    assert.equal(locs.length, topics.length + 1 + SUBJECTS.length + 5);
+    assert.equal(locs.length, topics.length + 1 + SUBJECTS.length + 6);
     assert.equal(new Set(locs).size, locs.length);
-    for (const p of ['/', '/diagnose/', '/explore/', '/goods/', '/wrongbook/', '/kp/']) {
+    for (const p of ['/', '/diagnose/', '/explore/', '/goods/', '/wrongbook/', '/finals/', '/kp/']) {
       assert.ok(xml.includes(`<loc>${ORIGIN}${p}</loc>`), p);
     }
     for (const s of SUBJECTS) assert.ok(xml.includes(`<loc>${ORIGIN}/kp/${s}</loc>`), s);

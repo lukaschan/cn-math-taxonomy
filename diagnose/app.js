@@ -12,6 +12,7 @@
   const LS_SESSION_GEO = 'cngDiagnose.session.v1';
   const LS_SESSION_BIO = 'cnbDiagnose.session.v1';
   const LS_SESSION_CHEM = 'cnkDiagnose.session.v1';
+  const LS_SESSION_POL = 'cnzDiagnose.session.v1';
   const LS_SETTINGS = 'cnmDiagnose.settings.v2';
   const LS_SEEN = 'cnmDiagnose.seen.v1';
   const LIMIT_MIN = 8, LIMIT_MAX = 30;
@@ -27,7 +28,8 @@
     ['必修一', '必修一 · 必修第一册'], ['必修二', '必修二 · 必修第二册'], ['必修三', '必修三 · 必修第三册'],
     ['高一', '高一 · 必修第一册'], ['高二', '高二 · 必修第二册'],
     ['选必一', '选必一 · 选择性必修第一册'], ['选必二', '选必二 · 选择性必修第二册'],
-    ['选必三', '选必三 · 选择性必修第三册'], ['选必四', '选必四 · 选择性必修第四册']
+    ['选必三', '选必三 · 选择性必修第三册'], ['选必四', '选必四 · 选择性必修第四册'],
+    ['必修四', '必修四 · 必修第四册']
   ];
   const RESULT_LABEL = { correct: '对', wrong: '错', skip: '不会' };
   const STATUS_LABEL = { mastered: '已掌握', shaky: '不稳', weak: '薄弱', unknown: '未测' };
@@ -98,6 +100,7 @@
     if (subject === 'geography') return LS_SESSION_GEO;
     if (subject === 'biology') return LS_SESSION_BIO;
     if (subject === 'chemistry') return LS_SESSION_CHEM;
+    if (subject === 'politics') return LS_SESSION_POL;
     return LS_SESSION;
   }
   function withSubject(href) {
@@ -107,7 +110,7 @@
   function detectSubject() {
     const params = new URLSearchParams(location.search);
     const explicit = params.get('subject');
-    if (explicit === 'english' || explicit === 'math' || explicit === 'physics' || explicit === 'chinese' || explicit === 'science' || explicit === 'morality' || explicit === 'history' || explicit === 'geography' || explicit === 'biology' || explicit === 'chemistry') return explicit;
+    if (explicit === 'english' || explicit === 'math' || explicit === 'physics' || explicit === 'chinese' || explicit === 'science' || explicit === 'morality' || explicit === 'history' || explicit === 'geography' || explicit === 'biology' || explicit === 'chemistry' || explicit === 'politics') return explicit;
     const target = params.get('target') || '';
     let hashId = (location.hash || '').replace(/^#/, '');
     try { hashId = decodeURIComponent(hashId); } catch (e) { /* 保持原样 */ }
@@ -141,6 +144,11 @@
       history.replaceState(null, '', location.pathname + '?' + params.toString() + location.hash);
       return 'biology';
     }
+    if (/(^|,)\s*cnz_/.test(target) || /^cnz_/.test(hashId)) {
+      params.set('subject', 'politics');
+      history.replaceState(null, '', location.pathname + '?' + params.toString() + location.hash);
+      return 'politics';
+    }
     if (/(^|,)\s*cnk_/.test(target) || /^cnk_/.test(hashId)) {
       params.set('subject', 'chemistry');
       history.replaceState(null, '', location.pathname + '?' + params.toString() + location.hash);
@@ -168,6 +176,7 @@
     document.body.classList.toggle('subject-geography', subject === 'geography');
     document.body.classList.toggle('subject-biology', subject === 'biology');
     document.body.classList.toggle('subject-chemistry', subject === 'chemistry');
+    document.body.classList.toggle('subject-politics', subject === 'politics');
     document.querySelectorAll('.site-nav a:not(.subject-link), a.brand').forEach(function (link) {
       const href = link.getAttribute('href');
       const next = withSubject(href);
@@ -220,6 +229,12 @@
       if (gradeSel !== '九' && !/^(必修[一二]|选必[一二三]|选择性必修第[一二三]册)$/.test(gradeSel)) gradeSel = '九';
       if (volSel === '全') volSel = '';
     }
+    if (subject === 'politics') {
+      document.title = '诊断 · 思想政治';
+      if (!/^(必修[一二三四]|选必[一二三])$/.test(gradeSel)) gradeSel = '必修一';
+      volSel = '';
+      if (startStage !== 'h') startStage = 'h';
+    }
     if (subject === 'chinese') {
       document.title = '诊断 · 语文';
       if ('一二三四五六七八九'.indexOf(gradeSel) < 0) gradeSel = '一';
@@ -239,9 +254,53 @@
     let screenLimit = parseInt(st.screenLimit, 10);
     if (!(screenLimit >= SCREEN_MIN && screenLimit <= SCREEN_MAX)) screenLimit = E.SCREEN_LIMIT;
     const confirm = E.clampConfirm(st.confirm);
-    return { limit: limit, screenLimit: screenLimit, confirm: confirm };
+    return { limit: limit, screenLimit: screenLimit, confirm: confirm, progress: st.progress };
   }
   function setSetting(k, v) { const o = getSettings(); o[k] = v; lsSet(LS_SETTINGS, o); }
+
+  /* ------------------------------------------------------------ 学习进度（#56）
+   * 进度只过滤「被测目标点」候选池（整年级 / 整章 / URL 的 grade、volume、chapter）：上学期不测本年级下册。
+   * 沿先修边回溯不经过这里。单点「选为目标」和 target= 是用户点名要测的，不过滤。 */
+  const PROGRESS_LABEL = { '上': '上学期', '下': '下学期', '全': '已学完全年' };
+  function getProgress() {
+    const now = new Date();
+    const term = E.termKey(now);
+    const cur = CC.current();
+    const saved = cur ? cur.progress : getSettings().progress;
+    const manual = !!(saved && saved.term === term && E.PROGRESS_CHOICES.indexOf(saved.v) >= 0);
+    return { v: manual ? saved.v : E.defaultProgress(now), manual: manual };
+  }
+  function setProgress(v) {
+    const p = { v: v, term: E.termKey(new Date()) };
+    const cur = CC.current();
+    if (cur) CC.setProgress(cur.id, p); else setSetting('progress', p);
+  }
+  function gradeNumOf(sel) { const i = GRADES.indexOf(sel); return i >= 0 ? i + 1 : null; }
+  function childGradeNum() {
+    const c = CC.current();
+    const m = c && /^([一二三四五六七八九])年级$/.exec(c.grade || '');
+    return m ? gradeNumOf(m[1]) : null;
+  }
+  function progressNote(pv, deferred) {
+    return deferred ? '（按' + PROGRESS_LABEL[pv] + '进度，不含还没学的下册 ' + deferred + ' 个点）' : '';
+  }
+  function progressCard() {
+    const p = getProgress();
+    const cur = CC.current();
+    return h('div', { class: 'card', id: 'progress-card' },
+      h('h2', { text: '学习进度' }),
+      h('p', { class: 'muted' }, '孩子这学期学到哪了？选「上学期」时，整年级、整章诊断不会出本年级下册的内容（还没学到，不算不会）；先修知识点照常往前回溯。高中按册（必修 / 选必）不受影响。'),
+      h('div', { class: 'stage-tabs', role: 'tablist', 'aria-label': '学习进度' }, E.PROGRESS_CHOICES.map(function (v) {
+        return h('button', {
+          type: 'button', class: 'stage-tab' + (p.v === v ? ' on' : ''), role: 'tab', 'data-value': v,
+          'aria-selected': p.v === v ? 'true' : 'false',
+          onclick: function () { setProgress(v); renderStart(); }
+        }, PROGRESS_LABEL[v]);
+      })),
+      h('p', { class: 'muted small', id: 'progress-hint' },
+        (p.v === '上' ? '上学期：只测本年级上册和更低年级的全部内容。' : '下学期 / 已学完全年：本年级上、下册都可以测。') +
+        (p.manual ? '已按你的选择记住，本学期内有效' + (cur ? '（保存在「' + cur.name + '」的档案里）' : '') + '。' : '已按当前月份预选，可以改。')));
+  }
   function seenList() {
     const v = lsGet(LS_SEEN);
     if (!Array.isArray(v)) return [];
@@ -289,10 +348,10 @@
     const rs = await Promise.all(urls.map(function (u) { return fetch(u); }));
     rs.forEach(function (r, i) { if (!r.ok) throw new Error(urls[i] + ' → HTTP ' + r.status); });
     const js = await Promise.all(rs.map(function (r) { return r.json(); }));
-    // 题库可选：缺失（404）或损坏时回退到 topics.json 的 diagnostic_question
+    // 题库按学科分文件，只拉当前学科；缺失（404）或损坏时回退到 topics.json 的 diagnostic_question
     let questions = null;
     try {
-      const qr = await fetch('../data/questions.json');
+      const qr = await fetch('../data/questions/' + subject + '.json');
       if (qr.ok) questions = await qr.json();
     } catch (e) { questions = null; }
     const topics = js[0].filter(function (t) { return E.subjectOf(t) === subject; });
@@ -396,7 +455,10 @@
         rec.needsRetest = [topic];
       }
     }
+    /* 新存下一条诊断记录才算「做完一次诊断」打卡；重新打开已存的结果页（同一个 key）不重复打卡。 */
+    const firstSave = !CC.hasRecord(cur.id, rec.key);
     CC.saveRecord(cur.id, rec);
+    if (firstSave && window.CnmActivity) window.CnmActivity.mark(cur.id);
   }
   function wrongbookLink() {
     if (!window.CnmWrong) return null;
@@ -624,7 +686,8 @@
         ' ', h('button', { onclick: function () { lsDel(sessionKey()); renderStart(); } }, '放弃存档')));
     }
     if (errMsg) page.append(h('p', { class: 'err', text: errMsg }));
-    page.append(childBar('start'));
+    const bar = childBar('start');
+    if (bar) page.append(bar);
     const startBlind = blindStartCard();
     if (startBlind) page.append(startBlind);
 
@@ -673,16 +736,19 @@
         ? '选一个想学会或想检查的生物知识点。' + confirmHelp
         : subject === 'chemistry'
         ? '选一个想学会或想检查的化学知识点。' + confirmHelp
+        : subject === 'politics'
+        ? '选一个想学会或想检查的思想政治知识点。' + confirmHelp
         : '选一个想学会或想检查的知识点。' + confirmHelp),
       h('div', { class: 'stage-tabs', role: 'tablist', 'aria-label': '学段' },
-        subject === 'physics' || subject === 'chemistry' || subject === 'history' || subject === 'geography' || subject === 'biology' ? [stageButton('', '全部'), stageButton('j', '初中'), stageButton('h', '高中')]
+        subject === 'politics' ? [stageButton('h', '高中')]
+          : subject === 'physics' || subject === 'chemistry' || subject === 'history' || subject === 'geography' || subject === 'biology' ? [stageButton('', '全部'), stageButton('j', '初中'), stageButton('h', '高中')]
           : subject === 'chinese' ? [stageButton('', '全部'), stageButton('p', '小学'), stageButton('j', '初中'), stageButton('h', '高中')]
           : subject === 'morality' ? [stageButton('', '全部'), stageButton('p', '小学'), stageButton('j', '初中')]
           : subject === 'science' ? [stageButton('', '全部'), stageButton('p', '小学')]
           : [stageButton('', '全部'), stageButton('p', '小学'), stageButton('j', '初中'), stageButton('h', '高中')]),
       h('input', {
         type: 'search', class: 'search-lg', id: 'search',
-        placeholder: subject === 'physics' ? '搜索知识点，例如：欧姆定律、浮力、牛顿第二定律、楞次定律' : subject === 'english' ? '搜索知识点，例如：现在进行时、虚拟语气、there is' : subject === 'chinese' ? '搜索知识点，例如：声母、静夜思、春、岳阳楼记、沁园春·长沙' : subject === 'science' ? '搜索知识点，例如：溶解、电路、昼夜交替' : subject === 'morality' ? '搜索知识点，例如：升国旗、排队、宪法、节约用水' : subject === 'history' ? '搜索知识点，例如：鸦片战争、丝绸之路、五四运动' : subject === 'geography' ? '搜索知识点，例如：经纬网、季风气候、长江' : subject === 'biology' ? '搜索知识点，例如：细胞、光合作用、基因' : subject === 'chemistry' ? '搜索知识点，例如：氧气、质量守恒定律、物质的量、氧化还原' : '搜索知识点，例如：配方法、20 以内加法、一次函数',
+        placeholder: subject === 'physics' ? '搜索知识点，例如：欧姆定律、浮力、牛顿第二定律、楞次定律' : subject === 'english' ? '搜索知识点，例如：现在进行时、虚拟语气、there is' : subject === 'chinese' ? '搜索知识点，例如：声母、静夜思、春、岳阳楼记、沁园春·长沙' : subject === 'science' ? '搜索知识点，例如：溶解、电路、昼夜交替' : subject === 'morality' ? '搜索知识点，例如：升国旗、排队、宪法、节约用水' : subject === 'history' ? '搜索知识点，例如：鸦片战争、丝绸之路、五四运动' : subject === 'geography' ? '搜索知识点，例如：经纬网、季风气候、长江' : subject === 'biology' ? '搜索知识点，例如：细胞、光合作用、基因' : subject === 'chemistry' ? '搜索知识点，例如：氧气、质量守恒定律、物质的量、氧化还原' : subject === 'politics' ? '搜索知识点，例如：社会形态、市场经济、人民代表大会、实践' : '搜索知识点，例如：配方法、20 以内加法、一次函数',
         value: startQuery, autocomplete: 'off', 'aria-label': '搜索知识点',
         oninput: function (e) {
           startQuery = e.target.value;
@@ -695,6 +761,7 @@
         h('label', null, '单点 / 整章题量上限（' + LIMIT_MIN + '–' + LIMIT_MAX + '）', limitInput),
         h('label', null, '每知识点确认题数', confirmSelect),
         h('span', { class: 'muted small' }, '连续答对这么多题才判掌握；中途答错会再出一道确认题。到上限后，没测到的标为「未测」。'))));
+    page.append(progressCard());
     page.append(gradeCard());
     page.append(h('div', { class: 'card' }, browser));
     page.append(h('p', { class: 'muted small' },
@@ -720,6 +787,8 @@
     const fill = function () {
       while (box.firstChild) box.removeChild(box.firstChild);
       const g = E.gradeTargets(D.graph, gradeScope(), subject);
+      const prog = getProgress();
+      const fp = g ? E.filterByProgress(D.graph, g.ids, prog.v, gradeNumOf(gradeSel)) : { ids: [], deferred: [] };
       const tabs = function (label, items, current, set) {
         return h('div', { class: 'stage-tabs', role: 'tablist', 'aria-label': label }, items.map(function (it) {
           return h('button', {
@@ -756,6 +825,8 @@
           ? '七八'.split('').map(function (x) { return [x, x + '年级']; }).concat([['必修一', '必修一'], ['必修二', '必修二'], ['选必一', '选必一'], ['选必二', '选必二'], ['选必三', '选必三']])
           : subject === 'chemistry'
           ? [['九', '九年级'], ['必修一', '必修一'], ['必修二', '必修二'], ['选必一', '选必一'], ['选必二', '选必二'], ['选必三', '选必三']]
+          : subject === 'politics'
+          ? [['必修一', '必修一'], ['必修二', '必修二'], ['必修三', '必修三'], ['必修四', '必修四'], ['选必一', '选必一'], ['选必二', '选必二'], ['选必三', '选必三']]
           : subject === 'chinese'
           ? '一二三四五六七八九'.split('').map(function (x) { return [x, x + '年级']; }).concat([
             ['必修上', '必修上'], ['必修下', '必修下'], ['选必上', '选必上'], ['选必中', '选必中'], ['选必下', '选必下']
@@ -793,12 +864,14 @@
               return volSel;
             })(), function (v) { volSel = v; })
             : tabs('范围', [['', '整年级'], ['上', '上册'], ['下', '下册']], volSel, function (v) { volSel = v; }),
-        h('p', { class: 'muted', id: 'grade-info' }, g ? g.label + '：' + g.ids.length + ' 个知识点。' : '这个范围没有知识点。'),
+        h('p', { class: 'muted', id: 'grade-info' }, !g ? '这个范围没有知识点。'
+          : !fp.ids.length ? g.label + '：按「' + PROGRESS_LABEL[prog.v] + '」进度，这个范围还没学到。已学到下册的话，把上方「学习进度」改成「下学期」。'
+          : g.label + '：' + fp.ids.length + ' 个知识点' + progressNote(prog.v, fp.deferred.length) + '。'),
         h('div', { class: 'row' },
           h('label', null, '题量上限（' + SCREEN_MIN + '–' + SCREEN_MAX + '）', limitInput),
           h('button', {
-            class: 'primary', id: 'btn-grade-start', disabled: !g,
-            onclick: function () { if (g) startSession(g.ids, g.label + '（整体筛查）', null, 'screen'); }
+            class: 'primary', id: 'btn-grade-start', disabled: !fp.ids.length,
+            onclick: function () { if (fp.ids.length) startSession(fp.ids, g.label + '（整体筛查）' + progressNote(prog.v, fp.deferred.length), null, 'screen'); }
           }, '开始整体诊断')),
         h('p', { class: 'muted small' }, '知识点多、题量有限，到上限后没测到的标为「未测」；结果页可以再加题。默认 ' + E.SCREEN_LIMIT + ' 题。'));
     };
@@ -833,7 +906,7 @@
       shown += count;
       const openVol = subject === 'physics' ? '八上' : subject === 'english' ? '三上' : subject === 'chemistry' ? '九上' : subject === 'history' || subject === 'geography' || subject === 'biology' ? '七上' : '一上';
       const juniorOpen = subject === 'chemistry' ? '九上' : '七上';
-      const seniorOpen = subject === 'chinese' ? '必修上' : subject === 'english' || subject === 'physics' || subject === 'chemistry' || subject === 'history' || subject === 'geography' || subject === 'biology' ? '必修一' : '高一';
+      const seniorOpen = subject === 'chinese' ? '必修上' : subject === 'english' || subject === 'physics' || subject === 'chemistry' || subject === 'history' || subject === 'geography' || subject === 'biology' || subject === 'politics' ? '必修一' : '高一';
       const det = h('details', { class: 'vol', open: !!q || (startStage === 'j' ? vv[0] === juniorOpen : startStage === 'h' ? vv[0] === seniorOpen : vv[0] === openVol) },
         h('summary', null, vv[1] + '（' + count + ' 个知识点）'));
       chapters.forEach(function (c) {
@@ -843,7 +916,16 @@
             h('span', { class: 't', text: ch.label }),
             h('button', {
               class: 'primary', title: '把本章全部 ' + ch.topics.length + ' 个知识点一起作为目标',
-              onclick: function () { startSession(ch.topics.map(function (x) { return x.t.id; }), ch.volume + ' ' + ch.label + '（整章）'); }
+              onclick: function () {
+                const prog = getProgress();
+                const f = E.filterByProgress(D.graph, ch.topics.map(function (x) { return x.t.id; }), prog.v, childGradeNum());
+                if (!f.ids.length) {
+                  renderStart('「' + ch.volume + ' ' + ch.label + '」是下册内容，按「' + PROGRESS_LABEL[prog.v] + '」进度还没学到。已学到下册的话，先把「学习进度」改成「下学期」。');
+                  window.scrollTo(0, 0);
+                  return;
+                }
+                startSession(f.ids, ch.volume + ' ' + ch.label + '（整章）' + progressNote(prog.v, f.deferred.length));
+              }
             }, '以整章为目标')),
           c.rows.map(function (x) {
             return h('div', { class: 'topic-row', title: x.t.description },
@@ -1033,7 +1115,8 @@
       h('button', { class: 'small', onclick: function () { if (confirm('确定放弃当前诊断并回到开始页吗？')) restart(); } }, '重新开始')));
     const page = h('div');
     if (demo) page.append(demoBanner());
-    page.append(childBar('question'));
+    const bar = childBar('question');
+    if (bar) page.append(bar);
     page.append(card);
     show(page, !isNewQuestion);
     const inp = document.getElementById('ans');
@@ -1076,7 +1159,7 @@
     return raw || '本次诊断';
   }
   function buildShareModel(sum, chapters) {
-    var subjectName = subject === 'english' ? '英语' : subject === 'physics' ? '物理' : subject === 'chinese' ? '语文' : subject === 'science' ? '科学' : subject === 'morality' ? '道德与法治' : subject === 'history' ? '历史' : subject === 'geography' ? '地理' : subject === 'biology' ? '生物' : subject === 'chemistry' ? '化学' : '数学';
+    var subjectName = subject === 'english' ? '英语' : subject === 'physics' ? '物理' : subject === 'chinese' ? '语文' : subject === 'science' ? '科学' : subject === 'morality' ? '道德与法治' : subject === 'history' ? '历史' : subject === 'geography' ? '地理' : subject === 'biology' ? '生物' : subject === 'chemistry' ? '化学' : subject === 'politics' ? '思想政治' : '数学';
     var spots = [];
     var spotKind = 'topic';
     if (chapters && chapters.length) {
@@ -1226,7 +1309,8 @@
     if (demo) page.append(demoBanner());
     saveToChild(sum);
     noteBlind(sum);
-    page.append(childBar('result'));
+    const bar = childBar('result');
+    if (bar) page.append(bar);
     const dropped = excludedNote();
     if (dropped) page.append(dropped);
 
@@ -1272,6 +1356,7 @@
         h('a', { class: 'btn', id: 'btn-finals', href: '../finals/' + (subject !== 'math' ? '?subject=' + subject : ''), text: '生成我的 7 天补漏计划' }),
         h('button', { onclick: function () { if (confirm('重新开始会清除当前进度，确定吗？')) restart(); } }, '重新开始'),
         session.answers.length ? h('button', { onclick: function () { rebuild(session.answers.slice(0, -1)); } }, '撤销上一题') : null));
+    page.append(h('div', { class: 'cnm-nudge-slot no-print', 'data-nudge': 'diagnose' }));
     page.append(summaryCard);
     const blindCard = blindResultCard(sum);
     if (blindCard) page.append(blindCard);
@@ -1404,6 +1489,8 @@
         ? '目标与学习路径上的知识点对应的《义务教育生物学课程标准（2022年版）》第四学段，以及《普通高中生物学课程标准（2017年版2020年修订）》必修、选择性必修内容要求的公开转述。'
         : subject === 'chemistry'
         ? '目标与学习路径上的知识点对应的《义务教育化学课程标准（2022年版）》五个学习主题，以及《普通高中化学课程标准（2017年版）》必修第一册、必修第二册、选择性必修第一册、选择性必修第二册、选择性必修第三册相关内容要求的公开转述。'
+        : subject === 'politics'
+        ? '目标与学习路径上的知识点对应的《普通高中思想政治课程标准（2017年版2020年修订）》必修、选择性必修内容要求的转述。2026-11-22 已对照人教社转载课标 PDF 核对印刷页码，verbatim 仍为 false。'
         : '目标与学习路径上的知识点对应的《义务教育数学课程标准（2022年版）》内容要求（第一至第四学段）。'),
       keys.length ? keys.map(function (k) {
         const item = D.stdById[k];
@@ -1459,6 +1546,7 @@
     if (grade >= 1 && grade <= 9) return cn[grade] + '年级';
     if (subject === 'physics') return { 10: '必修一', 11: '必修二', 12: '必修三', 13: '选必一', 14: '选必二', 15: '选必三' }[grade] || ('册' + grade);
     if (subject === 'chemistry' || subject === 'history' || subject === 'geography' || subject === 'biology') return { 10: '必修一', 11: '必修二', 12: '选必一', 13: '选必二', 14: '选必三' }[grade] || ('册' + grade);
+    if (subject === 'politics') return { 10: '必修一', 11: '必修二', 12: '必修三', 13: '必修四', 14: '选必一', 15: '选必二', 16: '选必三' }[grade] || ('册' + grade);
     const math = { 10: '高一', 11: '高二', 12: '选必一', 13: '选必二', 14: '选必三' };
     return math[grade] || ('年级' + grade);
   }
@@ -1776,6 +1864,15 @@
 
   /* ------------------------------------------------------------ 启动 */
   function resolveTargets(params) {
+    const pv = (function () {
+      const x = (params.get('progress') || '').trim();
+      return E.PROGRESS_CHOICES.indexOf(x) >= 0 ? x : getProgress().v;
+    })();
+    const gate = function (ids, curGrade, name) {
+      const f = E.filterByProgress(D.graph, ids, pv, curGrade);
+      if (!f.ids.length) throw new Error(name + ' 是下册内容，按学习进度「' + PROGRESS_LABEL[pv] + '」还没学到。已学到下册请在开始页把学习进度改成「下学期」，或在网址里加 progress=下。');
+      return { ids: f.ids, note: progressNote(pv, f.deferred.length) };
+    };
     const t = params.get('target');
     if (t) {
       const raw = t.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
@@ -1797,7 +1894,8 @@
         ((D.tree[vv[0]] || {}).chapters || []).forEach(function (ch) { if (ch.key === c.trim()) hit.push(ch); });
       });
       if (!hit.length) throw new Error('URL 参数 chapter 没有匹配的章节：' + c + '（格式如 “七上 第一章”）');
-      return { ids: hit[0].topics.map(function (x) { return x.t.id; }), label: hit[0].volume + ' ' + hit[0].label + '（整章）' };
+      const ok = gate(hit[0].topics.map(function (x) { return x.t.id; }), childGradeNum(), c.trim());
+      return { ids: ok.ids, label: hit[0].volume + ' ' + hit[0].label + '（整章）' + ok.note };
     }
     const grade = (params.get('grade') || '').trim();
     const volume = (params.get('volume') || '').trim();
@@ -1811,7 +1909,8 @@
         '选必四': '选必四', '选择性必修第四册': '选必四',
         '必修一': '必修一', '必修第一册': '必修一',
         '必修二': '必修二', '必修第二册': '必修二',
-        '必修三': '必修三', '必修第三册': '必修三'
+        '必修三': '必修三', '必修第三册': '必修三',
+        '必修四': '必修四', '必修第四册': '必修四'
       };
       if (seniorUrl[grade]) {
         if (volume && volume !== '必修' && volume !== '整册' && volume !== '必修整册') {
@@ -1821,6 +1920,8 @@
             ? '高中物理不拆上下册：' + grade + ' / ' + volume + '（用 grade=必修一 或 grade=选必一）'
             : subject === 'chemistry' || subject === 'history' || subject === 'geography' || subject === 'biology'
             ? '高中' + (subject === 'chemistry' ? '化学' : subject === 'history' ? '历史' : subject === 'geography' ? '地理' : '生物') + '不拆上下册：' + grade + ' / ' + volume + '（用 grade=必修一、grade=必修二、grade=选必一、grade=选必二 或 grade=选必三）'
+            : subject === 'politics'
+            ? '高中思想政治不拆上下册：' + grade + ' / ' + volume + '（用 grade=必修一到必修四，或 grade=选必一、选必二、选必三）'
             : '高中不拆上下册：' + grade + ' / ' + volume + '（用 grade=高一、grade=高二 或 grade=选必二）');
         }
         scope = seniorUrl[grade];
@@ -1832,7 +1933,8 @@
       if (/^[一二三四五六七八九]$/.test(scope)) scope += '年级';
       const g = E.gradeTargets(D.graph, scope, subject);
       if (!g) throw new Error('URL 参数 grade / volume 无法识别：' + (volume || grade) + '（写法如 grade=七年级、volume=七上）');
-      return { ids: g.ids, label: g.label + '（整体筛查）', mode: 'screen' };
+      const ok = gate(g.ids, gradeNumOf(scope.charAt(0)), g.label);
+      return { ids: ok.ids, label: g.label + '（整体筛查）' + ok.note, mode: 'screen' };
     }
     return null;
   }
